@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Haunted Mansion</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #090b12;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+  padding: 15px 8px;
+}
+
+h1 {
+  color: #e64b57;
+  text-shadow: 0 0 15px red;
+  margin: 8px 0;
+}
+
+.subtitle {
+  color: #aaa;
+  font-size: 13px;
+}
+
+.hud {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 15px;
+}
+
+.stat {
+  background: #20232f;
+  border: 1px solid #55515e;
+  border-radius: 9px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+#game {
+  display: block;
+  width: 100%;
+  max-width: 800px;
+  height: auto;
+  margin: auto;
+  background: #15151b;
+  border: 3px solid #65505d;
+  border-radius: 10px;
+  box-shadow: 0 0 25px #6c172d;
+  touch-action: none;
+}
+
+#message {
+  color: #ffda85;
+  min-height: 22px;
+  margin: 13px;
+  font-size: 14px;
+}
+
+.controls {
+  margin: 12px;
+  user-select: none;
+}
+
+button {
+  background: #722532;
+  color: white;
+  border: 1px solid #e65a6b;
+  border-radius: 10px;
+  padding: 13px 20px;
+  font-size: 19px;
+  margin: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active {
+  background: #bd3548;
+  transform: scale(.94);
+}
+
+.small {
+  font-size: 14px;
+  padding: 10px 17px;
+}
+
+#overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.92);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+  padding: 20px;
+}
+
+.panel {
+  background: #211923;
+  border: 2px solid #a33c50;
+  border-radius: 18px;
+  padding: 25px;
+  max-width: 360px;
+  box-shadow: 0 0 30px #851c36;
+}
+
+.panel h2 {
+  color: #ff5867;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.help {
+  color: #aaa;
+  font-size: 12px;
+  line-height: 1.7;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🏚️ THE HAUNTED MANSION</h1>
+<p class="subtitle">Escape from the haunted house...</p>
+
+<div class="hud">
+  <div class="stat">❤️ Nyawa: <span id="life">3</span></div>
+  <div class="stat">🔑 Kunci: <span id="keys">0/3</span></div>
+  <div class="stat">⏱️ Waktu: <span id="time">0</span>s</div>
+</div>
+
+<canvas id="game" width="800" height="544"></canvas>
+
+<div id="message">Temukan 3 kunci untuk membuka pintu utama!</div>
+
+<div class="controls">
+  <button onclick="move(0,-1)">⬆️</button><br>
+  <button onclick="move(-1,0)">⬅️</button>
+  <button onclick="move(0,1)">⬇️</button>
+  <button onclick="move(1,0)">➡️</button>
+</div>
+
+<button class="small" onclick="restart()">🔄 Ulangi Game</button>
+
+<p class="help">
+  Kontrol: WASD atau tombol panah.<br>
+  Cari kunci di setiap ruangan dan jangan tertangkap hantu!
+</p>
+
+<div id="overlay">
+  <div class="panel">
+    <h2>👻 HAUNTED MANSION</h2>
+    <p>Kamu terjebak di sebuah rumah tua.</p>
+    <p>Cari 3 kunci yang tersembunyi di berbagai ruangan.</p>
+    <p>Hindari hantu dan temukan pintu keluar!</p>
+    <button onclick="startGame()">▶ MULAI BERMAIN</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const TILE = 32;
+const W = 25;
+const H = 17;
+
+let map;
+let player;
+let ghost;
+let keys;
+let lives;
+let seconds;
+let running = false;
+let lastMove = 0;
+let lastGhost = 0;
+let timer = null;
+let ghostTimer = null;
+
+// Membuat mansion dengan banyak ruangan
+function createMap() {
+  let m = Array.from(
+    {length:H},
+    () => Array(W).fill(0)
+  );
+
+  // Dinding luar
+  for(let x=0;x<W;x++) {
+    m[0][x] = 1;
+    m[H-1][x] = 1;
+  }
+
+  for(let y=0;y<H;y++) {
+    m[y][0] = 1;
+    m[y][W-1] = 1;
+  }
+
+  // Dinding pemisah ruangan
+  for(let y=1;y<H-1;y++) {
+    m[y][8] = 1;
+    m[y][16] = 1;
+  }
+
+  // Pintu antar ruangan
+  [4,12].forEach(y => {
+    m[y][8] = 0;
+  });
+
+  [3,10].forEach(y => {
+    m[y][16] = 0;
+  });
+
+  // Dinding horizontal
+  for(let x=1;x<W-1;x++) {
+    m[6][x] = 1;
+    m[11][x] = 1;
+  }
+
+  // Bukaan antar ruangan
+  [4,12,20].forEach(x => {
+    m[6][x] = 0;
+  });
+
+  [6,14,21].forEach(x => {
+    m[11][x] = 0;
+  });
+
+  return m;
+}
+
+function startGame() {
+  map = createMap();
+
+  player = {x:2,y:2};
+  ghost = {x:13,y:3};
+
+  keys = [
+    {x:5,y:3,found:false},
+    {x:12,y:9,found:false},
+    {x:21,y:13,found:false}
+  ];
+
+  lives = 3;
+  seconds = 0;
+  running = true;
+
+  document.getElementById("overlay")
+    .classList.add("hidden");
+
+  document.getElementById("message").textContent =
+    "Jelajahi rumah dan cari 3 kunci!";
+
+  clearInterval(timer);
+  clearInterval(ghostTimer);
+
+  timer = setInterval(() => {
+    if(running) {
+      seconds++;
+      updateHUD();
+    }
+  },1000);
+
+  ghostTimer = setInterval(() => {
+    if(running) moveGhost();
+  },650);
+
+  updateHUD();
+  draw();
+}
+
+function updateHUD() {
+  document.getElementById("life").textContent = lives;
+
+  document.getElementById("keys").textContent =
+    keys.filter(k => k.found).length + "/3";
+
+  document.getElementById("time").textContent = seconds;
+}
+
+function move(dx,dy) {
+  if(!running) return;
+
+  let now = Date.now();
+
+  if(now-lastMove < 110) return;
+  lastMove = now;
+
+  let nx = player.x+dx;
+  let ny = player.y+dy;
+
+  if(!map[ny] || map[ny][nx] === 1) return;
+
+  player.x = nx;
+  player.y = ny;
+
+  // Mengambil kunci
+  keys.forEach(k => {
+    if(!k.found && player.x===k.x && player.y===k.y) {
+      k.found = true;
+
+      document.getElementById("message").textContent =
+        "🔑 Kunci berhasil ditemukan!";
+    }
+  });
+
+  updateHUD();
+
+  if(player.x===23 && player.y===15) {
+    if(keys.every(k=>k.found)) {
+      win();
+      return;
+    } else {
+      document.getElementById("message").textContent =
+        "🔒 Pintu terkunci! Cari semua 3 kunci!";
+    }
+  }
+
+  checkCollision();
+  draw();
+}
+
+// Hantu mencari jalan menuju pemain
+function moveGhost() {
+  if(!running) return;
+
+  let queue = [[ghost.x,ghost.y,[]]];
+  let visited = new Set();
+  visited.add(ghost.x+","+ghost.y);
+
+  let path = null;
+
+  let directions = [
+    [0,-1],[0,1],[-1,0],[1,0]
+  ];
+
+  while(queue.length) {
+    let [x,y,steps] = queue.shift();
+
+    if(x===player.x && y===player.y) {
+      path = steps;
+      break;
+    }
+
+    for(let [dx,dy] of directions) {
+      let nx=x+dx;
+      let ny=y+dy;
+      let id=nx+","+ny;
+
+      if(
+        map[ny] &&
+        map[ny][nx]===0 &&
+        !visited.has(id)
+      ) {
+        visited.add(id);
+        queue.push([nx,ny,[...steps,[nx,ny]]]);
+      }
+    }
+  }
+
+  if(path && path.length) {
+    ghost.x=path[0][0];
+    ghost.y=path[0][1];
+  }
+
+  checkCollision();
+  draw();
+}
+
+function checkCollision() {
+  if(player.x===ghost.x && player.y===ghost.y) {
+    lives--;
+    updateHUD();
+
+    if(lives<=0) {
+      lose();
+      return;
+    }
+
+    player={x:2,y:2};
+
+    document.getElementById("message").textContent =
+      "👻 Hantu menangkapmu! Nyawa berkurang!";
+
+    draw();
+  }
+}
+
+// Menggambar seluruh permainan
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  for(let y=0;y<H;y++) {
+    for(let x=0;x<W;x++) {
+      let px=x*TILE;
+      let py=y*TILE;
+
+      if(map[y][x]===1) {
+        ctx.fillStyle="#51464b";
+        ctx.fillRect(px,py,TILE,TILE);
+
+        ctx.fillStyle="#75636a";
+        ctx.fillRect(px+2,py+3,13,8);
+        ctx.fillRect(px+17,py+17,13,8);
+
+        ctx.strokeStyle="#29232b";
+        ctx.strokeRect(px,py,TILE,TILE);
+      } else {
+        ctx.fillStyle =
+          (x+y)%2===0 ? "#29242c" : "#211e27";
+
+        ctx.fillRect(px,py,TILE,TILE);
+
+        ctx.strokeStyle="#353039";
+        ctx.strokeRect(px,py,TILE,TILE);
+      }
+    }
+  }
+
+  // Hiasan ruangan
+  drawFurniture();
+
+  // Kunci
+  keys.forEach(k => {
+    if(!k.found) {
+      drawText("🔑",k.x,k.y);
+    }
+  });
+
+  // Pintu keluar
+  drawText("🚪",23,15);
+
+  // Hantu
+  drawText("👻",ghost.x,ghost.y);
+
+  // Pemain
+  drawText("🧍",player.x,player.y);
+
+  // Efek senter
+  let cx=player.x*TILE+16;
+  let cy=player.y*TILE+16;
+
+  ctx.save();
+
+  ctx.fillStyle="rgba(0,0,0,0.50)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  ctx.globalCompositeOperation="destination-out";
+
+  let light=ctx.createRadialGradient(
+    cx,cy,10,cx,cy,10
+  );
+
+  light.addColorStop(0,"rgba(0,0,0,1)");
+  light.addColorStop(.7,"rgba(0,0,0,.8)");
+  light.addColorStop(1,"rgba(0,0,0,0)");
+
+  ctx.fillStyle=light;
+  ctx.beginPath();
+  ctx.arc(cx,cy,165,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Cahaya pemain
+  ctx.save();
+  ctx.shadowColor="#ffe3a0";
+  ctx.shadowBlur=15;
+  ctx.fillStyle="#fff0be";
+  ctx.beginPath();
+  ctx.arc(cx,cy,3,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawText(symbol,x,y) {
+  ctx.font="25px Arial";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.fillText(
+    symbol,
+    x*TILE+16,
+    y*TILE+17
+  );
+}
+
+function drawFurniture() {
+  // Meja di beberapa ruangan
+  const furniture = [
+    [3,4],[11,3],[19,4],
+    [3,9],[11,9],[19,9],
+    [4,14],[12,14]
+  ];
+
+  furniture.forEach(([x,y]) => {
+    if(
+      !(player.x===x && player.y===y) &&
+      !(ghost.x===x && ghost.y===y)
+    ) {
+      ctx.fillStyle="#68452f";
+      ctx.fillRect(
+        x*TILE+5,
+        y*TILE+5,
+        22,
+        22
+      );
+
+      ctx.strokeStyle="#a27a52";
+      ctx.strokeRect(
+        x*TILE+5,
+        y*TILE+5,
+        22,
+        22
+      );
+    }
+  });
+}
+
+function win() {
+  running=false;
+  clearInterval(timer);
+  clearInterval(ghostTimer);
+
+  showOverlay(
+    "🏆 KAMU BERHASIL KABUR!",
+    "Kamu berhasil menemukan semua kunci dan keluar dari mansion!",
+    "Waktu penyelesaian: "+seconds+" detik."
+  );
+}
+
+function lose() {
+  running=false;
+  clearInterval(timer);
+  clearInterval(ghostTimer);
+
+  showOverlay(
+    "💀 GAME OVER",
+    "Hantu berhasil menangkapmu.",
+    "Coba lagi dan selesaikan misinya!"
+  );
+}
+
+function showOverlay(title,description,extra) {
+  document.getElementById("overlay").classList.remove("hidden");
+
+  document.querySelector(".panel").innerHTML=`
+    <h2>${title}</h2>
+    <p>${description}</p>
+    <p>${extra}</p>
+    <button onclick="restart()">🔄 MAIN LAGI</button>
+  `;
+}
+
+function restart() {
+  document.querySelector(".panel").innerHTML=`
+    <h2>👻 HAUNTED MANSION</h2>
+    <p>Temukan 3 kunci dan keluar dari rumah hantu!</p>
+    <button onclick="startGame()">▶ MULAI BERMAIN</button>
+  `;
+
+  startGame();
+}
+
+// Keyboard
+document.addEventListener("keydown",e => {
+  let controls = {
+    ArrowUp:[0,-1],
+    w:[0,-1],
+    ArrowDown:[0,1],
+    s:[0,1],
+    ArrowLeft:[-1,0],
+    a:[-1,0],
+    ArrowRight:[1,0],
+    d:[1,0]
+  };
+
+  if(controls[e.key]) {
+    e.preventDefault();
+    move(...controls[e.key]);
+  }
+});
+
+</script>
+
+</body>
+</html>
